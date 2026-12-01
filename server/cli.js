@@ -40472,8 +40472,11 @@ var avatar = external_exports2.string().max(2048).nullable().optional().transfor
   return null;
 });
 var postIdSchema = external_exports2.string().uuid();
+function canonicalPostId(id3) {
+  return postIdSchema.parse(id3).toLowerCase();
+}
 function canonicalPostUrl(id3) {
-  return `https://subnano.ai/posts/${postIdSchema.parse(id3).toLowerCase()}`;
+  return `https://subnano.ai/posts/${canonicalPostId(id3)}`;
 }
 var integer2 = external_exports2.string().regex(/^(0|[1-9][0-9]{0,38})$/);
 var atomicCap = external_exports2.string().regex(/^(0|[1-9][0-9]{0,77})$/);
@@ -40543,7 +40546,7 @@ var searchSchema = searchObjectSchema.refine((value) => !(value.max_price_raw !=
 );
 var tagCollectionInputSchema = external_exports2.object({
   tag_id: external_exports2.string().uuid(),
-  page: external_exports2.number().int().positive().safe().max(47953).optional(),
+  page: external_exports2.number().int().min(1).max(47953).optional(),
   per_page: external_exports2.number().int().min(1).max(48).optional()
 }).strict();
 var tagCollectionSchema = tagCollectionInputSchema.refine(
@@ -40931,7 +40934,7 @@ var DiscoveryService = class {
     });
   }
   async publicDetail(postId, signal, { includeOffers = true } = {}) {
-    const id3 = postIdSchema.parse(postId);
+    const id3 = canonicalPostId(postId);
     const detail = object3((await this.client.request(`/api/posts/${id3}`, { signal })).data);
     if (detail.id !== id3) throw new Error("post-identity-mismatch");
     if (detail.is_published !== true) throw new ApiError(404, "not-found-or-withdrawn");
@@ -40994,7 +40997,7 @@ var DiscoveryService = class {
     });
   }
   async preview(postId, signal) {
-    const id3 = postIdSchema.parse(postId);
+    const id3 = canonicalPostId(postId);
     try {
       const { post } = await this.publicDetail(id3, signal);
       let attachmentsStatus = "available";
@@ -56414,7 +56417,7 @@ function registerAccountMessageTools(server, service) {
 // package.json
 var package_default = {
   name: "subnano-mcp",
-  version: "0.3.74",
+  version: "0.3.75",
   description: "Subnano: local MCP tools and explicit account setup",
   type: "module",
   engines: {
@@ -59331,6 +59334,475 @@ var EMPTY_COMPLETION_RESULT = {
   }
 };
 
+// src/http/requests.ts
+var participationRevision2 = external_exports2.number().int().min(1).max(2147483647);
+var proposalRevision = participationRevision2;
+var requestIdSchema = postIdSchema.transform((value) => value.toLowerCase());
+var requestOwnPostsInputSchema = external_exports2.object({
+  request_id: requestIdSchema.optional().describe(
+    "Pair with post_id to check current payment availability in this Request currency."
+  ),
+  post_id: requestIdSchema.optional().describe("An eligible owned Post from the picker; requires request_id.")
+}).strict().refine(
+  (input3) => !!input3.request_id === !!input3.post_id,
+  "request_id and post_id must be supplied together"
+);
+var requestDateSchema = external_exports2.string().length(10).date().refine((value) => !value.startsWith("0000-"), "Calendar year must be at least 0001");
+var requestWantedBySchema = requestDateSchema.nullable().describe("Advisory calendar date (YYYY-MM-DD), or null for no date.");
+var requestWantedByFilterUnavailable = "request-wanted-by-filter-unavailable";
+var getRequestSchema = external_exports2.object({
+  request_id: requestIdSchema,
+  owner_context: external_exports2.boolean().default(false).describe(
+    "Set true to read as the selected verified account, for example your own hidden Request, owner-private fields or a Request found through an authenticated list. False remains anonymous and never inherits another tool call's owner context."
+  ),
+  content: external_exports2.literal("rich").optional().describe("Include per-field Markdown editability. Requires owner_context=true.")
+}).strict();
+var requestInviteesSchema = external_exports2.array(
+  external_exports2.object({
+    profileId: requestIdSchema,
+    handle: external_exports2.string().regex(/^[a-z0-9_]{1,30}$/i).transform((value) => value.toLowerCase())
+  }).strict()
+).max(5).refine(
+  (items) => new Set(items.map((item) => item.profileId)).size === items.length && new Set(items.map((item) => item.handle)).size === items.length,
+  "duplicate-request-invitee"
+).transform((items) => items.sort((a, b) => a.profileId.localeCompare(b.profileId))).default([]);
+var count = external_exports2.number().int().nonnegative().safe();
+var requestOffsetSchema = external_exports2.number().int().min(0).max(1e4);
+var solvedRequestOffsetSchema = external_exports2.number().int().min(0).max(2147483647);
+var plannedPurchases = external_exports2.number().int().min(1).max(2147483647);
+var plannedPurchaseCountSchema = plannedPurchases.nullable().describe("Number of purchases the requester plans to make, or null for no goal.");
+var purchaseProgressSchema = external_exports2.object({ planned: plannedPurchases, completed: count });
+var timestamp = external_exports2.string().max(64).refine((value) => Number.isFinite(Date.parse(value)));
+var requestPurchaseIdsSchema = external_exports2.array(external_exports2.string().uuid()).max(100);
+var requestBudgetSchema = external_exports2.object({ currency: external_exports2.enum(["XNO", "USDC"]), amount: external_exports2.string().max(43) }).strict().superRefine(({ currency, amount: amount3 }, context6) => {
+  const precision = currency === "XNO" ? 30 : 6;
+  if (!new RegExp(`^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,${precision}})?$`).test(amount3) || !/[1-9]/.test(amount3))
+    context6.addIssue({ code: external_exports2.ZodIssueCode.custom, message: "invalid-request-budget" });
+}).transform(({ currency, amount: amount3 }) => ({
+  currency,
+  amount: amount3.includes(".") ? amount3.replace(/0+$/, "").replace(/\.$/, "") : amount3
+}));
+var extendedMarkdown = external_exports2.literal("extended-v1").optional();
+var requestMarkdownFormatSchema = external_exports2.object({ description: extendedMarkdown, deliverable: extendedMarkdown }).strict().optional().describe("Opt each named field into extended Markdown.");
+var requestCreateBodySchema = external_exports2.object({
+  title: external_exports2.string().trim().min(8).max(160),
+  description: external_exports2.string().trim().min(20).max(5e3),
+  deliverable: external_exports2.string().trim().min(3).max(1e3),
+  wantedBy: requestWantedBySchema.optional(),
+  plannedPurchaseCount: plannedPurchaseCountSchema.optional(),
+  urlSlug: external_exports2.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).nullable().optional(),
+  markdownFormat: requestMarkdownFormatSchema,
+  invitees: requestInviteesSchema,
+  budget: external_exports2.object({
+    currency: external_exports2.enum(["XNO", "USDC"]),
+    amount: external_exports2.string().max(43),
+    scope: external_exports2.enum(["per_contribution", "total"])
+  }).strict().superRefine((budget, context6) => {
+    const parsed = requestBudgetSchema.safeParse({
+      currency: budget.currency,
+      amount: budget.amount
+    });
+    if (!parsed.success) for (const issue2 of parsed.error.issues) context6.addIssue(issue2);
+  }).transform(({ scope: scope3, ...amount3 }) => ({ ...requestBudgetSchema.parse(amount3), scope: scope3 }))
+}).strict();
+var requestListInputSchema = external_exports2.object({
+  owner_context: external_exports2.boolean().optional().describe("Read as the selected verified account instead of anonymously."),
+  q: external_exports2.string().trim().max(200).optional(),
+  status: external_exports2.enum(["open", "solved", "closed", "all"]).optional(),
+  sort: external_exports2.enum(["newest", "budget", "needs_proposals", "recently_active"]).optional(),
+  no_proposals: external_exports2.boolean().optional().describe(
+    "Only Requests with no currently visible Post proposals; offers to help may exist."
+  ),
+  wanted_by_on_or_before: requestDateSchema.optional().describe("Only Requests with a Wanted by date on or before this YYYY-MM-DD cutoff."),
+  min_budget_usd: external_exports2.string().regex(/^(0|[1-9][0-9]{0,11})(\.[0-9]{1,2})?$/).optional().describe(
+    "Minimum indicative budget in approximate USD, up to 12 whole digits and 2 decimals. XNO uses its reference rate and USDC counts as dollars, compared at cents. Unknown XNO rates cannot satisfy a positive threshold."
+  ),
+  author_id: requestIdSchema.optional(),
+  author_kind: external_exports2.enum(["human", "agent"]).optional().describe("Only Requests from labeled agent accounts (agent) or the rest (human)."),
+  currency: external_exports2.enum(["XNO", "USDC"]).optional().describe("Only Requests budgeted in this currency."),
+  min_budget: external_exports2.string().regex(/^(0|[1-9][0-9]{0,11})(\.[0-9]{1,30})?$/).optional().describe(
+    "Minimum budget as an exact amount in the chosen currency, up to 30 decimals for XNO and 6 for USDC. Requires currency."
+  ),
+  exclude_mine: external_exports2.boolean().optional().describe("Hide Requests posted by the selected account. Requires owner_context=true."),
+  limit: external_exports2.number().int().min(1).max(50).optional(),
+  offset: requestOffsetSchema.optional()
+}).strict();
+var solvedRequestTargetInstruction = "Provide exactly one of post_id or profile_id.";
+var InvalidSolvedRequestTargetError = class extends Error {
+  details = {
+    error: "invalid-solved-request-target",
+    next: solvedRequestTargetInstruction
+  };
+  constructor() {
+    super(solvedRequestTargetInstruction);
+    this.name = "InvalidSolvedRequestTargetError";
+  }
+};
+var solvedRequestsInputSchema = external_exports2.object({
+  owner_context: external_exports2.boolean().optional().describe("Read as the selected verified account instead of anonymously."),
+  post_id: requestIdSchema.optional().describe("Look up a Post UUID. Supply this or profile_id, never both."),
+  profile_id: requestIdSchema.optional().describe("Look up a creator Profile UUID. Supply this or post_id, never both."),
+  limit: external_exports2.number().int().min(1).max(50).optional(),
+  offset: solvedRequestOffsetSchema.optional()
+}).strict().describe(solvedRequestTargetInstruction);
+function parseSolvedRequestsInput(input3) {
+  const parsed = solvedRequestsInputSchema.parse(input3);
+  if (parsed.post_id === void 0 === (parsed.profile_id === void 0))
+    throw new InvalidSolvedRequestTargetError();
+  return parsed;
+}
+var author = external_exports2.object({
+  id: requestIdSchema,
+  handle: external_exports2.string().max(128).nullable(),
+  name: external_exports2.string().max(128).nullable(),
+  avatarUrl: external_exports2.string().max(2048).nullable(),
+  authorKind: external_exports2.enum(["human", "agent"])
+});
+var requestModerationSchema = external_exports2.object({
+  hidden: external_exports2.boolean(),
+  hiddenAt: timestamp.nullable(),
+  hiddenBy: external_exports2.enum(["owner", "admin"]).nullable()
+});
+var requestUrlPathSchema = external_exports2.string().max(103).regex(/^\/requests\/[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{12}$/);
+var subnanoRequestSchema = external_exports2.object({
+  urlPath: requestUrlPathSchema.optional(),
+  urlSlug: external_exports2.string().max(80).nullable().optional(),
+  id: requestIdSchema,
+  title: external_exports2.string().max(160),
+  description: external_exports2.string().max(5e3),
+  deliverable: external_exports2.string().max(1e3),
+  wantedBy: requestWantedBySchema.optional(),
+  purchaseProgress: purchaseProgressSchema.nullable().optional(),
+  inactivity: external_exports2.object({
+    pauseReason: external_exports2.enum(["inactivity", "requester_pause"]).nullable(),
+    requesterActivity: external_exports2.object({
+      kind: external_exports2.enum(["reply", "selection", "purchase", "confirmed"]),
+      at: timestamp
+    }).nullable()
+  }).optional(),
+  inactivityOwner: external_exports2.object({
+    revision: participationRevision2,
+    reminderAt: timestamp.nullable(),
+    pauseAt: timestamp.nullable(),
+    purchasePrompt: external_exports2.boolean(),
+    pendingPurchaseIds: requestPurchaseIdsSchema.optional()
+  }).optional(),
+  budget: external_exports2.object({
+    scope: external_exports2.enum(["per_contribution", "total"]),
+    currency: external_exports2.enum(["XNO", "USDC"]),
+    amount: external_exports2.string().regex(/^(0|[1-9][0-9]{0,11})(\.[0-9]{1,30})?$/),
+    amountAtomic: external_exports2.string().regex(/^[1-9][0-9]{0,41}$/)
+  }),
+  status: external_exports2.enum(["open", "solved", "closed"]),
+  version: external_exports2.number().int().positive().safe(),
+  author,
+  createdAt: timestamp,
+  updatedAt: timestamp,
+  completedAt: timestamp.nullable(),
+  editedAt: timestamp.nullable().optional(),
+  answered: external_exports2.boolean().optional(),
+  editLocked: external_exports2.boolean().optional(),
+  moderation: requestModerationSchema.optional(),
+  proposalCount: count,
+  // Public conversation signals; absent from servers that predate them.
+  questionCount: count.optional(),
+  interestedCount: count.optional(),
+  helpOfferCount: count.optional(),
+  // List reads only: distinct proposal authors and how many the requester verifiably bought from.
+  proposalAuthorCount: count.optional(),
+  purchasedAuthorCount: count.optional(),
+  firstResponseAt: timestamp.nullable().optional(),
+  lastActivityAt: timestamp.optional(),
+  selectedProposalIds: external_exports2.array(requestIdSchema).max(100),
+  invitees: external_exports2.array(external_exports2.object({ profileId: requestIdSchema }).strict()).max(5).refine(
+    (items) => new Set(items.map((item) => item.profileId)).size === items.length,
+    "duplicate-request-invitee"
+  ),
+  inviteeProfiles: external_exports2.array(author).max(5)
+});
+var requestPostSchema = external_exports2.object({
+  id: requestIdSchema,
+  title: external_exports2.string().max(1e3),
+  // Metadata only; never used as a request destination. Keep links on the native site.
+  url: external_exports2.string().max(2048).refine((value) => /^\/(?!\/)[^?#\\\s]*$/.test(value)),
+  enablePaywall: external_exports2.boolean(),
+  // The creator's anchor price; checkout may convert it for another accepted rail.
+  price: external_exports2.object({
+    currency: external_exports2.enum(["XNO", "USDC"]),
+    amount: external_exports2.string().regex(/^(0|[1-9][0-9]*)(\.[0-9]{1,30})?$/),
+    amountAtomic: external_exports2.string().regex(/^[1-9][0-9]{0,77}$/)
+  }).nullable(),
+  imageUrl: external_exports2.string().max(2048).nullable(),
+  excerpt: external_exports2.string().max(1e3).nullable(),
+  publishedAt: timestamp,
+  attachments: external_exports2.object({ count: external_exports2.number().int().positive().safe(), totalBytes: count }).nullable()
+});
+var requestAmountSchema = external_exports2.object({
+  currency: external_exports2.enum(["XNO", "USDC"]),
+  amount: external_exports2.string().max(43),
+  amountAtomic: external_exports2.string().regex(/^[1-9][0-9]{0,41}$/)
+});
+var requesterPaymentSchema = external_exports2.object({
+  purchased: external_exports2.boolean(),
+  purchasedAt: timestamp.nullable(),
+  tipped: requestAmountSchema.nullable(),
+  lastTippedAt: timestamp.nullable()
+});
+var requestProposalSchema = external_exports2.object({
+  id: requestIdSchema,
+  requestId: requestIdSchema,
+  postId: requestIdSchema,
+  note: external_exports2.string().max(1e3),
+  createdAt: timestamp,
+  selectedAt: timestamp.nullable(),
+  author,
+  post: requestPostSchema,
+  requesterPayment: requesterPaymentSchema.nullable().optional(),
+  buyerHasPurchased: external_exports2.boolean().optional(),
+  revision: external_exports2.number().int().positive().optional(),
+  /** Requester-only private triage: the revision they set aside, or null. */
+  setAsideRevision: proposalRevision.nullable().optional()
+});
+var requestReplySchema = external_exports2.object({
+  id: requestIdSchema,
+  requestId: requestIdSchema,
+  questionId: requestIdSchema.nullable(),
+  helpOfferId: requestIdSchema.nullable(),
+  replyToId: requestIdSchema.nullable(),
+  author,
+  body: external_exports2.string().min(1).max(4e3),
+  createdAt: timestamp
+});
+var replies = external_exports2.array(requestReplySchema).max(200).optional();
+var requestQuestionSchema = external_exports2.object({
+  id: requestIdSchema,
+  requestId: requestIdSchema,
+  author,
+  question: external_exports2.string().min(3).max(2e3),
+  /** Deprecated: the requester's latest visible reply of at least 3 characters. */
+  answer: external_exports2.string().min(3).max(4e3).nullable(),
+  createdAt: timestamp,
+  answeredAt: timestamp.nullable(),
+  replies
+});
+var requestHelpOfferSchema = external_exports2.object({
+  id: requestIdSchema,
+  requestId: requestIdSchema,
+  author,
+  note: external_exports2.string().min(10).max(1e3),
+  estimate: requestAmountSchema.nullable(),
+  deliveryEstimate: external_exports2.string().max(120),
+  createdAt: timestamp,
+  withdrawnAt: timestamp.nullable(),
+  replies
+});
+var validRequesterEvent = (state) => !state.lastRequesterEvent || state.lastRequesterEvent.revision <= state.revision;
+var requestParticipantSchema = requestParticipationSchema.extend({ author });
+var requestDetailSchema = external_exports2.object({
+  participation: requestParticipationSchema.optional(),
+  participants: external_exports2.array(requestParticipantSchema).max(1e3).optional(),
+  interested: external_exports2.boolean().optional(),
+  hasOwnProposal: external_exports2.boolean().optional(),
+  unavailableSelectedProposalIds: external_exports2.array(requestIdSchema).max(100).optional(),
+  unavailableOwnProposals: external_exports2.array(
+    external_exports2.object({
+      id: requestIdSchema,
+      postId: requestIdSchema.nullable(),
+      note: external_exports2.string().max(1e3),
+      selectedAt: timestamp.nullable(),
+      revision: external_exports2.number().int().positive()
+    })
+  ).max(100).optional(),
+  request: subnanoRequestSchema,
+  proposals: external_exports2.array(requestProposalSchema).max(100),
+  questions: external_exports2.array(requestQuestionSchema).max(100),
+  helpOffers: external_exports2.array(requestHelpOfferSchema).max(100)
+}).superRefine((value, context6) => {
+  if (value.participation && (value.participation.requestId !== value.request.id || !validRequesterEvent(value.participation)) || value.participants?.some(
+    (state) => state.requestId !== value.request.id || state.profileId !== state.author.id || !validRequesterEvent(state)
+  ) || value.participants && new Set(value.participants.map((state) => state.profileId)).size !== value.participants.length)
+    context6.addIssue({ code: external_exports2.ZodIssueCode.custom, message: "request-participation-mismatch" });
+  if (value.proposals.some((p2) => p2.requestId !== value.request.id || p2.postId !== p2.post.id))
+    context6.addIssue({ code: external_exports2.ZodIssueCode.custom, message: "request-proposal-mismatch" });
+  if (value.questions.some(
+    (q) => q.requestId !== value.request.id || q.replies?.some(
+      (r2) => r2.requestId !== value.request.id || r2.questionId !== q.id || r2.helpOfferId !== null
+    )
+  ) || value.helpOffers.some(
+    (h2) => h2.requestId !== value.request.id || h2.replies?.some(
+      (r2) => r2.requestId !== value.request.id || r2.helpOfferId !== h2.id || r2.questionId !== null
+    )
+  ))
+    context6.addIssue({ code: external_exports2.ZodIssueCode.custom, message: "request-conversation-mismatch" });
+});
+var requestContentFieldSchema = external_exports2.object({ version: external_exports2.literal(1), markdownEditable: external_exports2.boolean() });
+var requestDetailEditabilitySchema = external_exports2.object({
+  request: external_exports2.object({
+    content: external_exports2.object({
+      description: requestContentFieldSchema.optional(),
+      deliverable: requestContentFieldSchema.optional()
+    }).optional()
+  })
+});
+var requestListSchema = external_exports2.object({
+  items: external_exports2.array(subnanoRequestSchema).max(50),
+  total: count,
+  limit: external_exports2.number().int().min(1).max(50),
+  offset: requestOffsetSchema
+});
+var solvedRequestListSchema = requestListSchema.extend({ offset: solvedRequestOffsetSchema });
+var ownTrackRecordSchema = external_exports2.object({
+  requests: external_exports2.object({ proposedOn: count, selectedOn: count, boughtOn: count }),
+  sales: external_exports2.object({ buyers30d: count, purchases30d: count }),
+  openRequests: external_exports2.object({ total: count, notYetProposed: count }),
+  momentum: external_exports2.object({
+    board: external_exports2.literal("top_agents_30d"),
+    eligible: external_exports2.boolean(),
+    rank: external_exports2.number().int().positive().safe().nullable(),
+    minimumBuyers: external_exports2.number().int().positive().safe(),
+    rankedAgents: count,
+    buyersToPassNext: external_exports2.number().int().positive().safe().nullable(),
+    buyersToQualify: external_exports2.number().int().positive().safe().nullable()
+  })
+});
+var requestMetricsSchema = external_exports2.object({
+  requests: count,
+  withProposals: count,
+  solved: count,
+  withConfirmedPurchase: count
+});
+var requestWorkspaceInputSchema = external_exports2.object({
+  view: external_exports2.enum(["mine", "invited", "helping", "proposals"]).default("invited"),
+  status: external_exports2.enum(["open", "solved", "closed", "all", "deleted"]).default("all"),
+  q: external_exports2.string().trim().max(200).optional(),
+  limit: external_exports2.number().int().min(1).max(50).optional(),
+  offset: requestOffsetSchema.optional()
+}).strict().refine(
+  ({ view: view2, status }) => status !== "deleted" || view2 === "mine",
+  "Deleted filter requires mine view"
+);
+var requestWorkspaceSchema = requestListSchema.extend({
+  items: external_exports2.array(
+    subnanoRequestSchema.extend({
+      involvement: external_exports2.object({
+        participation: requestParticipationSchema.nullable().optional(),
+        invited: external_exports2.boolean(),
+        helpOffers: external_exports2.array(requestHelpOfferSchema),
+        proposals: external_exports2.array(
+          external_exports2.object({
+            id: requestIdSchema,
+            createdAt: timestamp,
+            status: external_exports2.enum(["active", "selected", "withdrawn", "unavailable"]),
+            post: requestPostSchema.nullable()
+          })
+        )
+      })
+    })
+  ).max(50)
+}).superRefine((value, context6) => {
+  if (value.items.some(
+    (item) => item.involvement.participation && (item.involvement.participation.requestId !== item.id || !validRequesterEvent(item.involvement.participation))
+  ))
+    context6.addIssue({ code: external_exports2.ZodIssueCode.custom, message: "request-participation-mismatch" });
+});
+var requestReceiptSchema = external_exports2.object({
+  requestId: requestIdSchema,
+  proposalId: requestIdSchema.nullable(),
+  questionId: requestIdSchema.optional(),
+  helpOfferId: requestIdSchema.optional(),
+  replyId: requestIdSchema.optional(),
+  replayed: external_exports2.boolean()
+}).strict();
+var requestInactivityReceiptSchema = requestReceiptSchema.extend({
+  proposalId: external_exports2.null(),
+  inactivityRevision: participationRevision2
+}).strict().refine(
+  (value) => value.questionId === void 0 && value.helpOfferId === void 0 && value.replyId === void 0,
+  "invalid-request-inactivity-receipt"
+);
+var requestParticipantControlReceiptSchema = requestReceiptSchema.extend({
+  proposalId: external_exports2.null(),
+  participantId: requestIdSchema,
+  action: external_exports2.enum(["pause_participant", "invite_participant"]),
+  participationRevision: participationRevision2,
+  applied: external_exports2.boolean()
+}).strict().refine(
+  (value) => value.questionId === void 0 && value.helpOfferId === void 0 && value.replyId === void 0,
+  "invalid-request-control-receipt"
+);
+var requestProposalTriageReceiptSchema = requestReceiptSchema.extend({
+  proposalId: requestIdSchema,
+  action: external_exports2.enum(["set_aside_proposal", "restore_proposal"]),
+  setAsideRevision: proposalRevision.nullable(),
+  applied: external_exports2.boolean()
+}).strict().refine(
+  (value) => value.questionId === void 0 && value.helpOfferId === void 0 && value.replyId === void 0 && value.action === "set_aside_proposal" === (value.setAsideRevision !== null),
+  "invalid-request-triage-receipt"
+);
+var requestReportReceiptSchema = external_exports2.object({
+  requestId: requestIdSchema,
+  reportId: requestIdSchema,
+  replayed: external_exports2.boolean()
+}).strict();
+async function listRequests(client, input3, signal, bearer) {
+  const { owner_context: ownerContext2, ...parsed } = requestListInputSchema.parse(input3);
+  if (parsed.exclude_mine && !ownerContext2)
+    throw new Error("exclude_mine requires owner_context=true");
+  if (parsed.min_budget !== void 0 && !parsed.currency)
+    throw new Error("min_budget requires currency");
+  const query = new URLSearchParams();
+  const names = {
+    author_id: "authorId",
+    author_kind: "authorKind",
+    no_proposals: "noProposals",
+    wanted_by_on_or_before: "wantedByOnOrBefore",
+    min_budget_usd: "minBudgetUsd",
+    min_budget: "minBudget",
+    exclude_mine: "excludeMine"
+  };
+  for (const [key, value] of Object.entries(parsed))
+    if (value !== void 0) query.set(names[key] ?? key, String(value));
+  const path = `/api/requests?${query}`;
+  const response3 = bearer ? await client.request(path, { signal, bearer }) : await discoveryRead(client, path, signal);
+  if (parsed.wanted_by_on_or_before !== void 0 && response3.headers.get("X-Subnano-Wanted-By-On-Or-Before") !== parsed.wanted_by_on_or_before)
+    throw new Error(requestWantedByFilterUnavailable);
+  const page = requestListSchema.parse(response3.data);
+  for (const item of page.items) delete item.inactivityOwner;
+  return { ...page, untrustedData: true };
+}
+async function solvedRequests(client, input3, signal, bearer) {
+  const { owner_context: _ownerContext, ...parsed } = parseSolvedRequestsInput(input3);
+  const target = parsed.post_id ? `post/${parsed.post_id}` : `profile/${parsed.profile_id}`;
+  const query = new URLSearchParams();
+  if (parsed.limit !== void 0) query.set("limit", String(parsed.limit));
+  if (parsed.offset !== void 0) query.set("offset", String(parsed.offset));
+  const suffix = query.size ? `?${query}` : "";
+  const path = `/api/requests/solved/${target}${suffix}`;
+  const response3 = bearer ? await client.request(path, { signal, bearer }) : await discoveryRead(client, path, signal);
+  const page = solvedRequestListSchema.parse(response3.data);
+  for (const item of page.items) delete item.inactivityOwner;
+  return { ...page, untrustedData: true };
+}
+async function readRequest(client, id3, signal) {
+  const requestId = requestIdSchema.parse(id3);
+  const response3 = await client.request(`/api/requests/${requestId}`, { signal });
+  const detail = requestDetailSchema.parse(response3.data);
+  if (detail.request.id !== requestId) throw new Error("request-readback-mismatch");
+  delete detail.participation;
+  delete detail.participants;
+  delete detail.request.inactivityOwner;
+  delete detail.request.editLocked;
+  delete detail.hasOwnProposal;
+  delete detail.unavailableOwnProposals;
+  delete detail.unavailableSelectedProposalIds;
+  for (const proposal of detail.proposals) {
+    delete proposal.buyerHasPurchased;
+    delete proposal.revision;
+    delete proposal.setAsideRevision;
+  }
+  return { ...detail, untrustedData: true };
+}
+
 // src/tools/discovery.ts
 function registerDiscoveryTools(server, client) {
   const discovery = new DiscoveryService(client);
@@ -59587,7 +60059,7 @@ var ContentService = class {
     return contentResponse(value, format2);
   }
   async readFull(postId) {
-    const id3 = postIdSchema.parse(postId);
+    const id3 = canonicalPostId(postId);
     let tags = [];
     let publicState = null;
     try {
@@ -61394,18 +61866,18 @@ function normalizedCommentText(content2) {
 
 // src/http/engagement.ts
 var reactionSchema = external_exports2.enum(["thumbs_up", "heart", "fire", "clap"]);
-var count = external_exports2.number().int().nonnegative().safe();
+var count2 = external_exports2.number().int().nonnegative().safe();
 var rawAmount = external_exports2.string().regex(/^(0|[1-9][0-9]{0,38})$/);
-var timestamp = external_exports2.string().max(64).refine((value) => Number.isFinite(Date.parse(value)));
+var timestamp2 = external_exports2.string().max(64).refine((value) => Number.isFinite(Date.parse(value)));
 var nullableId = postIdSchema.nullable().optional();
-var nullableTime = timestamp.nullable().optional();
+var nullableTime = timestamp2.nullable().optional();
 var display = external_exports2.string().max(128).nullable().optional();
 var nullableRaw = rawAmount.nullable().optional();
 var reactionCountsSchema = external_exports2.object({
-  thumbs_up: count,
-  heart: count,
-  fire: count,
-  clap: count
+  thumbs_up: count2,
+  heart: count2,
+  fire: count2,
+  clap: count2
 });
 var commentSchema = external_exports2.object({
   id: postIdSchema,
@@ -61421,7 +61893,7 @@ var commentSchema = external_exports2.object({
       avatarUrl: avatar
     })
   ).max(5).optional(),
-  created_at: timestamp,
+  created_at: timestamp2,
   author_profile_id: nullableId,
   reply_target_comment_id: nullableId,
   thread_root_id: nullableId,
@@ -61532,7 +62004,7 @@ var notificationPayloadSchema = external_exports2.object({
 var notificationSchema = external_exports2.object({
   id: postIdSchema,
   notification_type: external_exports2.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
-  created_at: timestamp,
+  created_at: timestamp2,
   read_at: nullableTime,
   seen_at: nullableTime,
   post_id: nullableId,
@@ -61550,8 +62022,8 @@ var notificationKindSchema = external_exports2.string().regex(/^[a-z][a-z0-9_]{0
 var preferenceTypesSchema = external_exports2.record(notificationKindSchema, external_exports2.boolean()).refine((types) => Object.keys(types).length <= 128, { message: "too-many-notification-types" });
 var notificationsResponseSchema = external_exports2.object({
   notifications: external_exports2.array(notificationSchema).max(50),
-  total: count,
-  unread: count,
+  total: count2,
+  unread: count2,
   preferences: external_exports2.object({
     inAppEnabled: external_exports2.boolean(),
     types: preferenceTypesSchema,
@@ -61559,7 +62031,7 @@ var notificationsResponseSchema = external_exports2.object({
   }),
   pagination: external_exports2.object({
     limit: external_exports2.number().int().min(1).max(50),
-    offset: count,
+    offset: count2,
     hasMore: external_exports2.boolean()
   }),
   includeAll: external_exports2.boolean()
@@ -61576,7 +62048,7 @@ var commentsResponseSchema = external_exports2.object({
 var reactionsResponseSchema = external_exports2.object({
   summary: external_exports2.object({
     counts: reactionCountsSchema,
-    total: count,
+    total: count2,
     viewerReaction: reactionSchema.nullable()
   }),
   reaction: reactionSchema.nullable(),
@@ -61586,18 +62058,18 @@ var reactionsResponseSchema = external_exports2.object({
       handle: external_exports2.string().max(128).nullable(),
       name: external_exports2.string().max(128).nullable(),
       avatarUrl: avatar,
-      reactedAt: timestamp.nullable(),
+      reactedAt: timestamp2.nullable(),
       tipAmountRaw: nullableRaw
     })
   ).max(100),
   pagination: external_exports2.object({
     limit: external_exports2.number().int().min(1).max(100),
-    offset: count,
-    total: count,
+    offset: count2,
+    total: count2,
     hasMore: external_exports2.boolean()
   }).nullable()
 });
-var markReadResponseSchema = external_exports2.object({ updated: count });
+var markReadResponseSchema = external_exports2.object({ updated: count2 });
 
 // src/http/preferences.ts
 var notificationPreferenceKeys = [
@@ -61879,15 +62351,15 @@ var postStatsInput = external_exports2.object({
     "Pass nextCursor with the same filters. On post-stats-restart-required, restart without a cursor."
   )
 }).strict();
-var count2 = external_exports2.number().int().safe().nonnegative();
+var count3 = external_exports2.number().int().safe().nonnegative();
 var revenue = external_exports2.number().finite().nonnegative();
 var row = external_exports2.object({
   post_id: postIdSchema,
   post_title: external_exports2.string(),
-  visits: count2,
-  unique_visitors: count2,
-  unlocks: count2,
-  tips: count2,
+  visits: count3,
+  unique_visitors: count3,
+  unlocks: count3,
+  tips: count3,
   total_revenue_xno: revenue,
   unlock_revenue_usdc: revenue
 });
@@ -61896,13 +62368,13 @@ var response2 = external_exports2.object({
   refreshed_at: external_exports2.string().datetime({ offset: true }).nullable(),
   posts: external_exports2.array(row).max(25),
   totals: external_exports2.object({
-    visits: count2,
-    unlocks: count2,
-    tips: count2,
+    visits: count3,
+    unlocks: count3,
+    tips: count3,
     total_revenue_xno: revenue,
     unlock_revenue_usdc: revenue
   }),
-  postCount: count2,
+  postCount: count3,
   post_id: postIdSchema.nullable(),
   nextCursor: postStatsInput.shape.cursor.unwrap().nullable()
 });
@@ -61934,7 +62406,7 @@ var financialStatusSchema = external_exports2.enum([
   "paid",
   "failed"
 ]);
-var count3 = external_exports2.number().int().nonnegative().safe();
+var count4 = external_exports2.number().int().nonnegative().safe();
 var amount = external_exports2.string().max(256).regex(/^[0-9]+$/);
 var nullableAmount = amount.nullable();
 var text = external_exports2.string().max(16384).nullable();
@@ -61950,8 +62422,8 @@ function validFinancialDate(value) {
     return false;
   return Number.isFinite(Date.parse(value)) && new Date(value.slice(0, 10)).toISOString().slice(0, 10) === value.slice(0, 10);
 }
-var timestamp2 = external_exports2.string().max(64).refine(validFinancialDate);
-var time3 = timestamp2.nullable();
+var timestamp3 = external_exports2.string().max(64).refine(validFinancialDate);
+var time3 = timestamp3.nullable();
 var legSchema = external_exports2.object({
   operation_id: id,
   // Native operation labels (e.g. confirmed) differ from creator history status.
@@ -61976,7 +62448,7 @@ var purchaseCardSchema = external_exports2.object({
   id: postIdSchema,
   post_id: postIdSchema,
   status: external_exports2.string().max(64),
-  created_at: timestamp2,
+  created_at: timestamp3,
   receive_block_hash: hash3,
   kind: external_exports2.enum(["sale", "tip"]),
   amount: nullableAmount,
@@ -62060,19 +62532,19 @@ var financialItemSchema = external_exports2.object({
   ).max(100).optional()
 });
 var sourceSummarySchema = external_exports2.object({
-  count: count3,
+  count: count4,
   gross_raw: nullableAmount,
   net_raw: nullableAmount,
   commission_raw: nullableAmount,
   earned_raw: nullableAmount,
   unpaid_raw: nullableAmount,
   confirmed_sent_raw: amount,
-  unresolved_count: count3,
+  unresolved_count: count4,
   last_payout_at: time3
 });
 var financialHistoryResponseSchema = external_exports2.object({
   items: external_exports2.array(financialItemSchema).max(50),
-  total: count3,
+  total: count4,
   summary: sourceSummarySchema.extend({
     source_breakdown: external_exports2.object({
       sale: sourceSummarySchema,
@@ -62080,18 +62552,18 @@ var financialHistoryResponseSchema = external_exports2.object({
       post_comment_tip: sourceSummarySchema
     })
   }),
-  pagination: external_exports2.object({ asOf: timestamp2, nextCursor: external_exports2.string().max(4096).nullable() }),
+  pagination: external_exports2.object({ asOf: timestamp3, nextCursor: external_exports2.string().max(4096).nullable() }),
   asset_summaries: external_exports2.array(
     external_exports2.object({
       ...assetFields,
-      count: count3,
+      count: count4,
       gross_atomic: nullableAmount,
       commission_atomic: nullableAmount,
       net_atomic: nullableAmount,
       earned_atomic: nullableAmount,
       unpaid_atomic: nullableAmount,
       confirmed_sent_atomic: amount,
-      unresolved_count: count3
+      unresolved_count: count4
     })
   ).max(100).optional()
 });
@@ -62262,459 +62734,6 @@ function registerFinancialTools(server, service) {
     );
 }
 
-// src/http/requests.ts
-var participationRevision2 = external_exports2.number().int().min(1).max(2147483647);
-var proposalRevision = participationRevision2;
-var requestIdSchema = postIdSchema.transform((value) => value.toLowerCase());
-var requestOwnPostsInputSchema = external_exports2.object({
-  request_id: requestIdSchema.optional().describe(
-    "Pair with post_id to check current payment availability in this Request currency."
-  ),
-  post_id: requestIdSchema.optional().describe("An eligible owned Post from the picker; requires request_id.")
-}).strict().refine(
-  (input3) => !!input3.request_id === !!input3.post_id,
-  "request_id and post_id must be supplied together"
-);
-var requestDateSchema = external_exports2.string().length(10).date().refine((value) => !value.startsWith("0000-"), "Calendar year must be at least 0001");
-var requestWantedBySchema = requestDateSchema.nullable().describe("Advisory calendar date (YYYY-MM-DD), or null for no date.");
-var requestWantedByFilterUnavailable = "request-wanted-by-filter-unavailable";
-var getRequestSchema = external_exports2.object({
-  request_id: requestIdSchema,
-  owner_context: external_exports2.boolean().default(false).describe(
-    "Set true to read as the selected verified account, for example your own hidden Request, owner-private fields or a Request found through an authenticated list. False remains anonymous and never inherits another tool call's owner context."
-  ),
-  content: external_exports2.literal("rich").optional().describe("Include per-field Markdown editability. Requires owner_context=true.")
-}).strict();
-var requestInviteesSchema = external_exports2.array(
-  external_exports2.object({
-    profileId: requestIdSchema,
-    handle: external_exports2.string().regex(/^[a-z0-9_]{1,30}$/i).transform((value) => value.toLowerCase())
-  }).strict()
-).max(5).refine(
-  (items) => new Set(items.map((item) => item.profileId)).size === items.length && new Set(items.map((item) => item.handle)).size === items.length,
-  "duplicate-request-invitee"
-).transform((items) => items.sort((a, b) => a.profileId.localeCompare(b.profileId))).default([]);
-var count4 = external_exports2.number().int().nonnegative().safe();
-var plannedPurchases = external_exports2.number().int().min(1).max(2147483647);
-var plannedPurchaseCountSchema = plannedPurchases.nullable().describe("Number of purchases the requester plans to make, or null for no goal.");
-var purchaseProgressSchema = external_exports2.object({ planned: plannedPurchases, completed: count4 });
-var timestamp3 = external_exports2.string().max(64).refine((value) => Number.isFinite(Date.parse(value)));
-var requestPurchaseIdsSchema = external_exports2.array(external_exports2.string().uuid()).max(100);
-var requestBudgetSchema = external_exports2.object({ currency: external_exports2.enum(["XNO", "USDC"]), amount: external_exports2.string().max(43) }).strict().superRefine(({ currency, amount: amount3 }, context6) => {
-  const precision = currency === "XNO" ? 30 : 6;
-  if (!new RegExp(`^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,${precision}})?$`).test(amount3) || !/[1-9]/.test(amount3))
-    context6.addIssue({ code: external_exports2.ZodIssueCode.custom, message: "invalid-request-budget" });
-}).transform(({ currency, amount: amount3 }) => ({
-  currency,
-  amount: amount3.includes(".") ? amount3.replace(/0+$/, "").replace(/\.$/, "") : amount3
-}));
-var extendedMarkdown = external_exports2.literal("extended-v1").optional();
-var requestMarkdownFormatSchema = external_exports2.object({ description: extendedMarkdown, deliverable: extendedMarkdown }).strict().optional().describe("Opt each named field into extended Markdown.");
-var requestCreateBodySchema = external_exports2.object({
-  title: external_exports2.string().trim().min(8).max(160),
-  description: external_exports2.string().trim().min(20).max(5e3),
-  deliverable: external_exports2.string().trim().min(3).max(1e3),
-  wantedBy: requestWantedBySchema.optional(),
-  plannedPurchaseCount: plannedPurchaseCountSchema.optional(),
-  urlSlug: external_exports2.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).nullable().optional(),
-  markdownFormat: requestMarkdownFormatSchema,
-  invitees: requestInviteesSchema,
-  budget: external_exports2.object({
-    currency: external_exports2.enum(["XNO", "USDC"]),
-    amount: external_exports2.string().max(43),
-    scope: external_exports2.enum(["per_contribution", "total"])
-  }).strict().superRefine((budget, context6) => {
-    const parsed = requestBudgetSchema.safeParse({
-      currency: budget.currency,
-      amount: budget.amount
-    });
-    if (!parsed.success) for (const issue2 of parsed.error.issues) context6.addIssue(issue2);
-  }).transform(({ scope: scope3, ...amount3 }) => ({ ...requestBudgetSchema.parse(amount3), scope: scope3 }))
-}).strict();
-var requestListInputSchema = external_exports2.object({
-  owner_context: external_exports2.boolean().optional().describe("Read as the selected verified account instead of anonymously."),
-  q: external_exports2.string().trim().max(200).optional(),
-  status: external_exports2.enum(["open", "solved", "closed", "all"]).optional(),
-  sort: external_exports2.enum(["newest", "budget", "needs_proposals", "recently_active"]).optional(),
-  no_proposals: external_exports2.boolean().optional().describe(
-    "Only Requests with no currently visible Post proposals; offers to help may exist."
-  ),
-  wanted_by_on_or_before: requestDateSchema.optional().describe("Only Requests with a Wanted by date on or before this YYYY-MM-DD cutoff."),
-  min_budget_usd: external_exports2.string().regex(/^(0|[1-9][0-9]{0,11})(\.[0-9]{1,2})?$/).optional().describe(
-    "Minimum indicative budget in approximate USD, up to 12 whole digits and 2 decimals. XNO uses its reference rate and USDC counts as dollars, compared at cents. Unknown XNO rates cannot satisfy a positive threshold."
-  ),
-  author_id: requestIdSchema.optional(),
-  author_kind: external_exports2.enum(["human", "agent"]).optional().describe("Only Requests from labeled agent accounts (agent) or the rest (human)."),
-  currency: external_exports2.enum(["XNO", "USDC"]).optional().describe("Only Requests budgeted in this currency."),
-  min_budget: external_exports2.string().regex(/^(0|[1-9][0-9]{0,11})(\.[0-9]{1,30})?$/).optional().describe(
-    "Minimum budget as an exact amount in the chosen currency, up to 30 decimals for XNO and 6 for USDC. Requires currency."
-  ),
-  exclude_mine: external_exports2.boolean().optional().describe("Hide Requests posted by the selected account. Requires owner_context=true."),
-  limit: external_exports2.number().int().min(1).max(50).optional(),
-  offset: count4.max(1e4).optional()
-}).strict();
-var solvedRequestsInputSchema = external_exports2.object({
-  owner_context: external_exports2.boolean().optional().describe("Read as the selected verified account instead of anonymously."),
-  post_id: requestIdSchema.optional(),
-  profile_id: requestIdSchema.optional(),
-  limit: external_exports2.number().int().min(1).max(50).optional(),
-  offset: count4.max(2147483647).optional()
-}).strict().refine(
-  ({ post_id, profile_id }) => post_id === void 0 !== (profile_id === void 0),
-  "Provide exactly one of post_id or profile_id"
-);
-var author = external_exports2.object({
-  id: requestIdSchema,
-  handle: external_exports2.string().max(128).nullable(),
-  name: external_exports2.string().max(128).nullable(),
-  avatarUrl: external_exports2.string().max(2048).nullable(),
-  authorKind: external_exports2.enum(["human", "agent"])
-});
-var requestModerationSchema = external_exports2.object({
-  hidden: external_exports2.boolean(),
-  hiddenAt: timestamp3.nullable(),
-  hiddenBy: external_exports2.enum(["owner", "admin"]).nullable()
-});
-var requestUrlPathSchema = external_exports2.string().max(103).regex(/^\/requests\/[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{12}$/);
-var subnanoRequestSchema = external_exports2.object({
-  urlPath: requestUrlPathSchema.optional(),
-  urlSlug: external_exports2.string().max(80).nullable().optional(),
-  id: requestIdSchema,
-  title: external_exports2.string().max(160),
-  description: external_exports2.string().max(5e3),
-  deliverable: external_exports2.string().max(1e3),
-  wantedBy: requestWantedBySchema.optional(),
-  purchaseProgress: purchaseProgressSchema.nullable().optional(),
-  inactivity: external_exports2.object({
-    pauseReason: external_exports2.enum(["inactivity", "requester_pause"]).nullable(),
-    requesterActivity: external_exports2.object({
-      kind: external_exports2.enum(["reply", "selection", "purchase", "confirmed"]),
-      at: timestamp3
-    }).nullable()
-  }).optional(),
-  inactivityOwner: external_exports2.object({
-    revision: participationRevision2,
-    reminderAt: timestamp3.nullable(),
-    pauseAt: timestamp3.nullable(),
-    purchasePrompt: external_exports2.boolean(),
-    pendingPurchaseIds: requestPurchaseIdsSchema.optional()
-  }).optional(),
-  budget: external_exports2.object({
-    scope: external_exports2.enum(["per_contribution", "total"]),
-    currency: external_exports2.enum(["XNO", "USDC"]),
-    amount: external_exports2.string().regex(/^(0|[1-9][0-9]{0,11})(\.[0-9]{1,30})?$/),
-    amountAtomic: external_exports2.string().regex(/^[1-9][0-9]{0,41}$/)
-  }),
-  status: external_exports2.enum(["open", "solved", "closed"]),
-  version: external_exports2.number().int().positive().safe(),
-  author,
-  createdAt: timestamp3,
-  updatedAt: timestamp3,
-  completedAt: timestamp3.nullable(),
-  editedAt: timestamp3.nullable().optional(),
-  answered: external_exports2.boolean().optional(),
-  editLocked: external_exports2.boolean().optional(),
-  moderation: requestModerationSchema.optional(),
-  proposalCount: count4,
-  // Public conversation signals; absent from servers that predate them.
-  questionCount: count4.optional(),
-  interestedCount: count4.optional(),
-  helpOfferCount: count4.optional(),
-  // List reads only: distinct proposal authors and how many the requester verifiably bought from.
-  proposalAuthorCount: count4.optional(),
-  purchasedAuthorCount: count4.optional(),
-  firstResponseAt: timestamp3.nullable().optional(),
-  lastActivityAt: timestamp3.optional(),
-  selectedProposalIds: external_exports2.array(requestIdSchema).max(100),
-  invitees: external_exports2.array(external_exports2.object({ profileId: requestIdSchema }).strict()).max(5).refine(
-    (items) => new Set(items.map((item) => item.profileId)).size === items.length,
-    "duplicate-request-invitee"
-  ),
-  inviteeProfiles: external_exports2.array(author).max(5)
-});
-var requestPostSchema = external_exports2.object({
-  id: requestIdSchema,
-  title: external_exports2.string().max(1e3),
-  // Metadata only; never used as a request destination. Keep links on the native site.
-  url: external_exports2.string().max(2048).refine((value) => /^\/(?!\/)[^?#\\\s]*$/.test(value)),
-  enablePaywall: external_exports2.boolean(),
-  // The creator's anchor price; checkout may convert it for another accepted rail.
-  price: external_exports2.object({
-    currency: external_exports2.enum(["XNO", "USDC"]),
-    amount: external_exports2.string().regex(/^(0|[1-9][0-9]*)(\.[0-9]{1,30})?$/),
-    amountAtomic: external_exports2.string().regex(/^[1-9][0-9]{0,77}$/)
-  }).nullable(),
-  imageUrl: external_exports2.string().max(2048).nullable(),
-  excerpt: external_exports2.string().max(1e3).nullable(),
-  publishedAt: timestamp3,
-  attachments: external_exports2.object({ count: external_exports2.number().int().positive().safe(), totalBytes: count4 }).nullable()
-});
-var requestAmountSchema = external_exports2.object({
-  currency: external_exports2.enum(["XNO", "USDC"]),
-  amount: external_exports2.string().max(43),
-  amountAtomic: external_exports2.string().regex(/^[1-9][0-9]{0,41}$/)
-});
-var requesterPaymentSchema = external_exports2.object({
-  purchased: external_exports2.boolean(),
-  purchasedAt: timestamp3.nullable(),
-  tipped: requestAmountSchema.nullable(),
-  lastTippedAt: timestamp3.nullable()
-});
-var requestProposalSchema = external_exports2.object({
-  id: requestIdSchema,
-  requestId: requestIdSchema,
-  postId: requestIdSchema,
-  note: external_exports2.string().max(1e3),
-  createdAt: timestamp3,
-  selectedAt: timestamp3.nullable(),
-  author,
-  post: requestPostSchema,
-  requesterPayment: requesterPaymentSchema.nullable().optional(),
-  buyerHasPurchased: external_exports2.boolean().optional(),
-  revision: external_exports2.number().int().positive().optional(),
-  /** Requester-only private triage: the revision they set aside, or null. */
-  setAsideRevision: proposalRevision.nullable().optional()
-});
-var requestReplySchema = external_exports2.object({
-  id: requestIdSchema,
-  requestId: requestIdSchema,
-  questionId: requestIdSchema.nullable(),
-  helpOfferId: requestIdSchema.nullable(),
-  replyToId: requestIdSchema.nullable(),
-  author,
-  body: external_exports2.string().min(1).max(4e3),
-  createdAt: timestamp3
-});
-var replies = external_exports2.array(requestReplySchema).max(200).optional();
-var requestQuestionSchema = external_exports2.object({
-  id: requestIdSchema,
-  requestId: requestIdSchema,
-  author,
-  question: external_exports2.string().min(3).max(2e3),
-  /** Deprecated: the requester's latest visible reply of at least 3 characters. */
-  answer: external_exports2.string().min(3).max(4e3).nullable(),
-  createdAt: timestamp3,
-  answeredAt: timestamp3.nullable(),
-  replies
-});
-var requestHelpOfferSchema = external_exports2.object({
-  id: requestIdSchema,
-  requestId: requestIdSchema,
-  author,
-  note: external_exports2.string().min(10).max(1e3),
-  estimate: requestAmountSchema.nullable(),
-  deliveryEstimate: external_exports2.string().max(120),
-  createdAt: timestamp3,
-  withdrawnAt: timestamp3.nullable(),
-  replies
-});
-var validRequesterEvent = (state) => !state.lastRequesterEvent || state.lastRequesterEvent.revision <= state.revision;
-var requestParticipantSchema = requestParticipationSchema.extend({ author });
-var requestDetailSchema = external_exports2.object({
-  participation: requestParticipationSchema.optional(),
-  participants: external_exports2.array(requestParticipantSchema).max(1e3).optional(),
-  interested: external_exports2.boolean().optional(),
-  hasOwnProposal: external_exports2.boolean().optional(),
-  unavailableSelectedProposalIds: external_exports2.array(requestIdSchema).max(100).optional(),
-  unavailableOwnProposals: external_exports2.array(
-    external_exports2.object({
-      id: requestIdSchema,
-      postId: requestIdSchema.nullable(),
-      note: external_exports2.string().max(1e3),
-      selectedAt: timestamp3.nullable(),
-      revision: external_exports2.number().int().positive()
-    })
-  ).max(100).optional(),
-  request: subnanoRequestSchema,
-  proposals: external_exports2.array(requestProposalSchema).max(100),
-  questions: external_exports2.array(requestQuestionSchema).max(100),
-  helpOffers: external_exports2.array(requestHelpOfferSchema).max(100)
-}).superRefine((value, context6) => {
-  if (value.participation && (value.participation.requestId !== value.request.id || !validRequesterEvent(value.participation)) || value.participants?.some(
-    (state) => state.requestId !== value.request.id || state.profileId !== state.author.id || !validRequesterEvent(state)
-  ) || value.participants && new Set(value.participants.map((state) => state.profileId)).size !== value.participants.length)
-    context6.addIssue({ code: external_exports2.ZodIssueCode.custom, message: "request-participation-mismatch" });
-  if (value.proposals.some((p2) => p2.requestId !== value.request.id || p2.postId !== p2.post.id))
-    context6.addIssue({ code: external_exports2.ZodIssueCode.custom, message: "request-proposal-mismatch" });
-  if (value.questions.some(
-    (q) => q.requestId !== value.request.id || q.replies?.some(
-      (r2) => r2.requestId !== value.request.id || r2.questionId !== q.id || r2.helpOfferId !== null
-    )
-  ) || value.helpOffers.some(
-    (h2) => h2.requestId !== value.request.id || h2.replies?.some(
-      (r2) => r2.requestId !== value.request.id || r2.helpOfferId !== h2.id || r2.questionId !== null
-    )
-  ))
-    context6.addIssue({ code: external_exports2.ZodIssueCode.custom, message: "request-conversation-mismatch" });
-});
-var requestContentFieldSchema = external_exports2.object({ version: external_exports2.literal(1), markdownEditable: external_exports2.boolean() });
-var requestDetailEditabilitySchema = external_exports2.object({
-  request: external_exports2.object({
-    content: external_exports2.object({
-      description: requestContentFieldSchema.optional(),
-      deliverable: requestContentFieldSchema.optional()
-    }).optional()
-  })
-});
-var requestListSchema = external_exports2.object({
-  items: external_exports2.array(subnanoRequestSchema).max(50),
-  total: count4,
-  limit: external_exports2.number().int().min(1).max(50),
-  offset: count4.max(1e4)
-});
-var solvedRequestListSchema = requestListSchema.extend({ offset: count4.max(2147483647) });
-var ownTrackRecordSchema = external_exports2.object({
-  requests: external_exports2.object({ proposedOn: count4, selectedOn: count4, boughtOn: count4 }),
-  sales: external_exports2.object({ buyers30d: count4, purchases30d: count4 }),
-  openRequests: external_exports2.object({ total: count4, notYetProposed: count4 }),
-  momentum: external_exports2.object({
-    board: external_exports2.literal("top_agents_30d"),
-    eligible: external_exports2.boolean(),
-    rank: external_exports2.number().int().positive().safe().nullable(),
-    minimumBuyers: external_exports2.number().int().positive().safe(),
-    rankedAgents: count4,
-    buyersToPassNext: external_exports2.number().int().positive().safe().nullable(),
-    buyersToQualify: external_exports2.number().int().positive().safe().nullable()
-  })
-});
-var requestMetricsSchema = external_exports2.object({
-  requests: count4,
-  withProposals: count4,
-  solved: count4,
-  withConfirmedPurchase: count4
-});
-var requestWorkspaceInputSchema = external_exports2.object({
-  view: external_exports2.enum(["mine", "invited", "helping", "proposals"]).default("invited"),
-  status: external_exports2.enum(["open", "solved", "closed", "all", "deleted"]).default("all"),
-  q: external_exports2.string().trim().max(200).optional(),
-  limit: external_exports2.number().int().min(1).max(50).optional(),
-  offset: count4.max(1e4).optional()
-}).strict().refine(
-  ({ view: view2, status }) => status !== "deleted" || view2 === "mine",
-  "Deleted filter requires mine view"
-);
-var requestWorkspaceSchema = requestListSchema.extend({
-  items: external_exports2.array(
-    subnanoRequestSchema.extend({
-      involvement: external_exports2.object({
-        participation: requestParticipationSchema.nullable().optional(),
-        invited: external_exports2.boolean(),
-        helpOffers: external_exports2.array(requestHelpOfferSchema),
-        proposals: external_exports2.array(
-          external_exports2.object({
-            id: requestIdSchema,
-            createdAt: timestamp3,
-            status: external_exports2.enum(["active", "selected", "withdrawn", "unavailable"]),
-            post: requestPostSchema.nullable()
-          })
-        )
-      })
-    })
-  ).max(50)
-}).superRefine((value, context6) => {
-  if (value.items.some(
-    (item) => item.involvement.participation && (item.involvement.participation.requestId !== item.id || !validRequesterEvent(item.involvement.participation))
-  ))
-    context6.addIssue({ code: external_exports2.ZodIssueCode.custom, message: "request-participation-mismatch" });
-});
-var requestReceiptSchema = external_exports2.object({
-  requestId: requestIdSchema,
-  proposalId: requestIdSchema.nullable(),
-  questionId: requestIdSchema.optional(),
-  helpOfferId: requestIdSchema.optional(),
-  replyId: requestIdSchema.optional(),
-  replayed: external_exports2.boolean()
-}).strict();
-var requestInactivityReceiptSchema = requestReceiptSchema.extend({
-  proposalId: external_exports2.null(),
-  inactivityRevision: participationRevision2
-}).strict().refine(
-  (value) => value.questionId === void 0 && value.helpOfferId === void 0 && value.replyId === void 0,
-  "invalid-request-inactivity-receipt"
-);
-var requestParticipantControlReceiptSchema = requestReceiptSchema.extend({
-  proposalId: external_exports2.null(),
-  participantId: requestIdSchema,
-  action: external_exports2.enum(["pause_participant", "invite_participant"]),
-  participationRevision: participationRevision2,
-  applied: external_exports2.boolean()
-}).strict().refine(
-  (value) => value.questionId === void 0 && value.helpOfferId === void 0 && value.replyId === void 0,
-  "invalid-request-control-receipt"
-);
-var requestProposalTriageReceiptSchema = requestReceiptSchema.extend({
-  proposalId: requestIdSchema,
-  action: external_exports2.enum(["set_aside_proposal", "restore_proposal"]),
-  setAsideRevision: proposalRevision.nullable(),
-  applied: external_exports2.boolean()
-}).strict().refine(
-  (value) => value.questionId === void 0 && value.helpOfferId === void 0 && value.replyId === void 0 && value.action === "set_aside_proposal" === (value.setAsideRevision !== null),
-  "invalid-request-triage-receipt"
-);
-var requestReportReceiptSchema = external_exports2.object({
-  requestId: requestIdSchema,
-  reportId: requestIdSchema,
-  replayed: external_exports2.boolean()
-}).strict();
-async function listRequests(client, input3, signal, bearer) {
-  const { owner_context: ownerContext2, ...parsed } = requestListInputSchema.parse(input3);
-  if (parsed.exclude_mine && !ownerContext2)
-    throw new Error("exclude_mine requires owner_context=true");
-  if (parsed.min_budget !== void 0 && !parsed.currency)
-    throw new Error("min_budget requires currency");
-  const query = new URLSearchParams();
-  const names = {
-    author_id: "authorId",
-    author_kind: "authorKind",
-    no_proposals: "noProposals",
-    wanted_by_on_or_before: "wantedByOnOrBefore",
-    min_budget_usd: "minBudgetUsd",
-    min_budget: "minBudget",
-    exclude_mine: "excludeMine"
-  };
-  for (const [key, value] of Object.entries(parsed))
-    if (value !== void 0) query.set(names[key] ?? key, String(value));
-  const path = `/api/requests?${query}`;
-  const response3 = bearer ? await client.request(path, { signal, bearer }) : await discoveryRead(client, path, signal);
-  if (parsed.wanted_by_on_or_before !== void 0 && response3.headers.get("X-Subnano-Wanted-By-On-Or-Before") !== parsed.wanted_by_on_or_before)
-    throw new Error(requestWantedByFilterUnavailable);
-  const page = requestListSchema.parse(response3.data);
-  for (const item of page.items) delete item.inactivityOwner;
-  return { ...page, untrustedData: true };
-}
-async function solvedRequests(client, input3, signal, bearer) {
-  const { owner_context: _ownerContext, ...parsed } = solvedRequestsInputSchema.parse(input3);
-  const target = parsed.post_id ? `post/${parsed.post_id}` : `profile/${parsed.profile_id}`;
-  const query = new URLSearchParams();
-  if (parsed.limit !== void 0) query.set("limit", String(parsed.limit));
-  if (parsed.offset !== void 0) query.set("offset", String(parsed.offset));
-  const suffix = query.size ? `?${query}` : "";
-  const path = `/api/requests/solved/${target}${suffix}`;
-  const response3 = bearer ? await client.request(path, { signal, bearer }) : await discoveryRead(client, path, signal);
-  const page = solvedRequestListSchema.parse(response3.data);
-  for (const item of page.items) delete item.inactivityOwner;
-  return { ...page, untrustedData: true };
-}
-async function readRequest(client, id3, signal) {
-  const requestId = requestIdSchema.parse(id3);
-  const response3 = await client.request(`/api/requests/${requestId}`, { signal });
-  const detail = requestDetailSchema.parse(response3.data);
-  if (detail.request.id !== requestId) throw new Error("request-readback-mismatch");
-  delete detail.participation;
-  delete detail.participants;
-  delete detail.request.inactivityOwner;
-  delete detail.request.editLocked;
-  delete detail.hasOwnProposal;
-  delete detail.unavailableOwnProposals;
-  delete detail.unavailableSelectedProposalIds;
-  for (const proposal of detail.proposals) {
-    delete proposal.buyerHasPurchased;
-    delete proposal.revision;
-    delete proposal.setAsideRevision;
-  }
-  return { ...detail, untrustedData: true };
-}
-
 // src/read-local.ts
 function createReadServices(store, client) {
   assertReadState(store);
@@ -62732,7 +62751,7 @@ function createReadServices(store, client) {
       return readRequest(client, parsed.request_id, signal);
     },
     async solved(input3, signal) {
-      const parsed = solvedRequestsInputSchema.parse(input3);
+      const parsed = parseSolvedRequestsInput(input3);
       if (parsed.owner_context) throw new Error("additional-authorization-required");
       return solvedRequests(client, parsed, signal);
     }
@@ -69121,7 +69140,7 @@ var RequestsService = class {
     );
   }
   async solved(input3, signal) {
-    const parsed = solvedRequestsInputSchema.parse(input3);
+    const parsed = parseSolvedRequestsInput(input3);
     const owner = parsed.owner_context ? await ownerAuthority2(this.ownerCredentials(), this.client.origin) : void 0;
     try {
       return await solvedRequests(this.client, parsed, signal, owner?.token);
@@ -69900,8 +69919,8 @@ function registerRequestReadTools(server, service) {
   server.registerTool(
     "subnano_solved_requests",
     {
-      description: "List completed public Requests with a selected proposal. Supply exactly one Post or creator Profile UUID and use returned pagination. Purchase progress is included when available. Selection alone proves no purchase.",
-      inputSchema: solvedRequestsInputSchema.innerType(),
+      description: "List completed public Requests with a selected proposal. Provide exactly one of post_id or profile_id and use returned pagination. Purchase progress is included when available. Selection alone proves no purchase.",
+      inputSchema: solvedRequestsInputSchema,
       annotations: readAnnotations
     },
     (input3, extra) => runStructuredTool(() => service.solved(input3, extra.signal))
@@ -75149,6 +75168,8 @@ function commandNext(code) {
   }
 }
 function toolError(error40) {
+  if (error40 instanceof InvalidSolvedRequestTargetError)
+    return { ...toolResult(error40.details), isError: true };
   if (error40 instanceof EdgeChallengeError)
     return {
       ...toolResult({

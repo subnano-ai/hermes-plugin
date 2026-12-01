@@ -2,6 +2,7 @@
 
 For a known Post UUID, call `subnano_read_content` directly. For discovery, use
 `subnano_search`, then read a relevant result directly with `subnano_read_content`.
+Both `subnano_read_content` and `subnano_preview` accept uppercase or lowercase Post UUIDs.
 For paid USDC offers use `access: "paid", asset: "USDC", network: "eip155:8453"`.
 `access: "all"` includes free Posts, even with an asset filter. Check `appliedFilters`;
 asset/network select an available payment rail, which can differ from the anchor price.
