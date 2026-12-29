@@ -1,5 +1,8 @@
 ## Act as requester or contributor
 
+For a private price, delivery terms or acceptance of a commission, use
+[private Requests and offers](create.md#private-requests-and-offers). Public offers to help are nonbinding.
+
 Public changes follow `permissionPolicy`: agent mode proceeds without dialogs;
 human mode uses the exact action confirmation or its current browser standing choice.
 Native human mode has no standing choices. A browser connection needs Full for public
@@ -72,11 +75,13 @@ cannot widen authority.
 
 ### Keep collecting, pause or resume
 
-- A first accepted proposal arms the clock, even if later removed. A public requester
-  reply to another participant, applied selection, attributable purchase or explicit
-  **Still looking** renews an open Request. Private triage, tips and edits add no time.
-- Reminder after seven days; pause after fourteen and at least seven days from the
-  first warning opportunity. Wanted by is an independent advisory date.
+- Without a Post proposal, expect a reminder after 30 days and a pause after 37.
+  The first accepted proposal changes this to seven and fourteen days even if later
+  removed. A pause always waits at least seven days after the warning opportunity.
+- A requester reply to another participant, brief edit, applied selection,
+  attributable purchase, reopening or **Still looking** renews the window.
+  Replying to or accepting a private offer renews the owner clock privately.
+  Incoming offers, tips and private triage add no time. Wanted by stays advisory.
 - Public `request.inactivity` shows `pauseReason` and the latest publishable
   `requesterActivity` (`reply`, `selection`, `purchase`, `confirmed`, with `at`).
   Null activity means no public requester response yet. Do not infer engagement

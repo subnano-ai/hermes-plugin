@@ -9,10 +9,8 @@ import { randomBytes } from "node:crypto";
 // src/payments/nano-work-engine.ts
 var S = new Int32Array(32);
 var P = new Int32Array(32);
-var t = 0;
-var xl = 0;
-var xh = 0;
 function prepare(m1l, m1h, m2l, m2h, m3l, m3h, m4l, m4h) {
+  let t = 0, xl = 0, xh = 0;
   let v0l = -222443264, v0h = 1779033703;
   let v1l = -2067093701, v1h = -1150833019;
   let v2l = -23791573, v2h = 1013904242;
@@ -156,6 +154,7 @@ function prepare(m1l, m1h, m2l, m2h, m3l, m3h, m4l, m4h) {
   P[31] = v15h;
 }
 function round0to6(m0l, m0h, m1l, m1h, m2l, m2h, m3l, m3h, m4l, m4h) {
+  let t = 0, xl = 0, xh = 0;
   let v0l = -222443264, v0h = 1779033703;
   let v1l = P[2], v1h = P[3];
   let v2l = P[4], v2h = P[5];
@@ -1547,6 +1546,7 @@ function round0to6(m0l, m0h, m1l, m1h, m2l, m2h, m3l, m3h, m4l, m4h) {
   S[31] = v15h;
 }
 function round6to12(m0l, m0h, m1l, m1h, m2l, m2h, m3l, m3h, m4l, m4h) {
+  let t = 0, xl = 0, xh = 0;
   let v0l = S[0];
   let v0h = S[1];
   let v1l = S[2];
@@ -2974,12 +2974,14 @@ function searchWork(root, startLo, m0h, count, thLo, thHi) {
   return -1;
 }
 
-// src/payments/nano-work.ts
+// src/payments/nano-work-thresholds.ts
 var SEND_WORK_THRESHOLD = "fffffff800000000";
 var RECEIVE_WORK_THRESHOLD = "fffffe0000000000";
 function workThreshold(subtype) {
   return subtype === "send" ? SEND_WORK_THRESHOLD : RECEIVE_WORK_THRESHOLD;
 }
+
+// src/payments/nano-work.ts
 var BATCH = 1 << 20;
 function findWork(root, subtype) {
   if (!/^[0-9A-Fa-f]{64}$/.test(root)) throw new Error("invalid-nano-block-hash");

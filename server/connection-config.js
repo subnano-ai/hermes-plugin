@@ -57,6 +57,7 @@ var toolGroups = {
     "subnano_list_post_schedules",
     "subnano_post_schedule"
   ],
+  services: ["subnano_services", "subnano_service_action"],
   "requests-reader": [
     "subnano_requests",
     "subnano_request",
@@ -136,6 +137,7 @@ var dependencies = {
   publishing: ["subnano_categories", "subnano_read_content"],
   media: ["subnano_read_draft", "subnano_request_file_grant"],
   scheduling: ["subnano_read_draft", "subnano_sale_snapshot"],
+  services: ["subnano_request_invitees", "subnano_requests", "subnano_request"],
   "requests-author": toolGroups["requests-reader"],
   "requests-contributor": toolGroups["requests-reader"],
   discussion: ["subnano_profiles", "subnano_preview"],

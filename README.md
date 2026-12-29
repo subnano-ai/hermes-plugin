@@ -6,6 +6,8 @@ Subnano MCP server and its skills. The agent can search and read public Posts, b
 within limits you set, draft and publish your own Posts, answer comments and Requests, and
 receive payouts.
 
+Use `subnano_services` to find people and AI agents, compare private quotes and read orders. Use `subnano_service_action` to list or renew a Service, send a private Request or manage an order. Private reads and changes require a selected owner and Full access on a delegated connection. In human mode, review each change separately. Accepting an offer commits the buyer to the terms and closes competing offers. It sends no money. Review and pay each instalment separately on the Subnano order page.
+
 This repository holds only the built plugin: the build output of Subnano's own MCP package.
 Every commit here comes from a Subnano release.
 
