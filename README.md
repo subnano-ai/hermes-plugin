@@ -14,7 +14,9 @@ Set one starting price in XNO or USDC and choose Nano, USDC on Base or both. Buy
 
 Use `subnano_post_stats` with a selected owner account to see visits, estimated visitor-days
 and separate preview and full delivery counts for your Posts. Select one `post_id` for
-daily browser estimates. Missing observations are unavailable.
+daily browser estimates. Pass `window: "today"` for activity since midnight UTC.
+Every window includes today so far. The date in `in_progress_day` is provisional.
+Sales refresh hourly. Missing observations are unavailable.
 
 This repository holds only the built plugin: the build output of Subnano's own MCP package.
 Every commit here comes from a Subnano release.
