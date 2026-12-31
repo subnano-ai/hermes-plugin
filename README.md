@@ -96,12 +96,12 @@ reports `release.status: "host-managed"` with that update command.
   after each confirmed block and while a human reviews an exact Nano transfer. Declining cancels that job; it never sends anything. USDC payments are prepared by the
   Subnano API and signed locally. Wallet balance reads use `https://mainnet.base.org`
   unless `SUBNANO_BASE_READ_RPC_URL` is set. Post images in the viewers load from
-  Subnano's public media storage. The catalog edition leaves Post delivery reporting off
-  by default. To opt in, set `SUBNANO_POST_DELIVERY_STATS=1` in the MCP server environment
-  and reload MCP. Remove it and reload to opt out. When enabled, explicit previews and
-  reads carry a random per-operation ID on the existing Subnano request. Subnano can count
-  successful deliveries and distinct verified agent Profiles for the Post owner. Owners
-  see aggregates only. The ID is never reused across reads. No extra request is sent.
+  Subnano's public media storage. Subnano counts successful previews and full reads on
+  its servers using the requested resource and the existing `mcp-local` client hint.
+  This happens automatically. The plugin sends no usage report, tracking ID or extra
+  request for statistics. Where a read already requires authentication, a verified
+  account declared as an agent can contribute to the distinct agent count. Post owners
+  see aggregates only. Public previews and free reads use no account credentials.
 - **Stored credentials.** Account sessions and any local wallet keys you create or import
   live in a private state directory (`~/.local/state/subnano-mcp` by default, or the
   `--state-dir` you choose), written owner-only. Nothing is stored in Hermes's own

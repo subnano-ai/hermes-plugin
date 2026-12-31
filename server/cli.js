@@ -40107,15 +40107,12 @@ var SubnanoClient = class {
     headers.delete("X-Subnano-MCP-Timestamp");
     headers.delete("X-Subnano-MCP-Signature");
     headers.delete("X-Subnano-MCP-Post-Signature");
+    headers.delete("X-Subnano-Post-Operation");
     if (this.options.channel !== "mcp-public") headers.set("X-Subnano-Client", "mcp-local");
     else {
       try {
         for (const [name, value] of Object.entries(
-          this.options.requestHeaders?.(
-            url2,
-            options2.method ?? "GET",
-            headers.get("X-Subnano-Post-Operation") ?? void 0
-          ) ?? {}
+          this.options.requestHeaders?.(url2, options2.method ?? "GET") ?? {}
         ))
           headers.set(name, value);
       } catch {
@@ -40237,11 +40234,6 @@ async function discoveryRead(client, path, signal) {
       signal?.throwIfAborted();
     }
   }
-}
-function postDeliveryHeaders() {
-  if (process.env.SUBNANO_DISTRIBUTION === "hermes-catalog" && process.env.SUBNANO_POST_DELIVERY_STATS !== "1")
-    return {};
-  return { "X-Subnano-Post-Operation": crypto.randomUUID() };
 }
 
 // src/tool-groups.ts
@@ -41222,12 +41214,13 @@ var DiscoveryService = class {
     explicitPreview = false
   } = {}) {
     const id4 = canonicalPostId(postId);
-    const detail = object3(
-      (await this.client.request(`/api/posts/${id4}`, {
-        signal,
-        ...explicitPreview ? { headers: postDeliveryHeaders() } : {}
-      })).data
-    );
+    const path = `/api/posts/${id4}`;
+    const response3 = await this.client.request(explicitPreview ? `${path}/preview` : path, { signal }).catch((error40) => {
+      if (explicitPreview && error40 instanceof ApiError && [404, 405].includes(error40.status))
+        return this.client.request(path, { signal });
+      throw error40;
+    });
+    const detail = object3(response3.data);
     if (detail.id !== id4) throw new Error("post-identity-mismatch");
     if (detail.is_published !== true) throw new ApiError(404, "not-found-or-withdrawn");
     if (includeOffers && detail.enable_paywall === true && !Array.isArray(detail.paymentOffers)) {
@@ -58691,7 +58684,7 @@ function registerAccountMessageTools(server, service) {
 // package.json
 var package_default = {
   name: "subnano-mcp",
-  version: "0.3.78",
+  version: "0.3.79",
   description: "Subnano: local MCP tools and explicit account setup",
   type: "module",
   engines: {
@@ -62735,8 +62728,7 @@ var ContentService = class {
   async publicRead(id4, preview, tags, accessReason) {
     const body = object3(
       (await this.client.request(
-        `/api/posts/${id4}/public-content?include=${preview ? "preview" : "article"}`,
-        { headers: postDeliveryHeaders() }
+        `/api/posts/${id4}/public-content?include=${preview ? "preview" : "article"}`
       )).data
     );
     if (body.id !== id4 || body.is_published !== true || body.enable_paywall !== preview || !Object.hasOwn(body, "content") || !Object.hasOwn(body, "free_content") || preview && (body.scope !== "preview" || body.content !== null) || !preview && body.scope !== void 0 && body.scope !== "full")
@@ -62860,8 +62852,7 @@ var ContentService = class {
       if (!owner || owner.startsWith("snpk_")) throw new Error("owner-session-required");
       const purchased = object3(
         (await this.client.request(`/api/posts/${id4}/purchased-content?include=article`, {
-          bearer: owner,
-          headers: postDeliveryHeaders()
+          bearer: owner
         })).data
       );
       stableOwner(provider, ownerSelection);
