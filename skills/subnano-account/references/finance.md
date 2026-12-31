@@ -1,8 +1,13 @@
-For engagement and revenue on your own published Posts, call `subnano_post_stats`.
-Omit `post_id` for all Posts, or supply one Post UUID. Use `window: "7d"` (default) or
-`"30d"`. Report XNO and USDC separately. Each Post's unique visitors are daily counts
-summed over the window. Use the full-scope totals once and pass `nextCursor` as `cursor`
-with the same filters for more Post rows. On `post-stats-restart-required`, discard earlier pages and restart without a cursor.
+For traffic and revenue on your own published Posts, call `subnano_post_stats`.
+Omit `post_id` for all Posts or supply one Post UUID. Choose `7d` (default), `30d` or `lifetime`.
+Report `totals.post_loads` over `load_coverage.from` through `through` (completed UTC days).
+Use `load_trend` for changes and each Post's `post_loads` for ranking. Launch day is partial.
+Loads include repeats, previews, bots and author requests. Cache hits may be missing.
+Null or missing counts are unavailable. Never substitute or add historical `visits` or
+`unique_visitors`. The latter sums daily counts per Post. Current unique reach is unknown.
+Report XNO and USDC separately. Use the full-scope totals and trend once. Pass `nextCursor`
+as `cursor` with the same filters for more Posts. On `post-stats-restart-required`,
+discard earlier pages and restart without a cursor.
 
 For requested Subnano finance reads, use `subnano_financial_history` with required
 `view: creator` or `buyer`, native `type`, comma-separated `status`, inclusive

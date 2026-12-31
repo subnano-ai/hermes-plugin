@@ -137,6 +137,7 @@ retransmit. Use `subnano_profile_image_cancel` to cancel that original inclusion
 - Read notifications, earnings or receipts: `subnano-account`.
 - Comment, reply or tip a Comment: `subnano-discussion`.
 - Send Nano directly or inspect a wallet: `subnano-wallet`.
+- Decide what to sell, list or renew a Service: `subnano-services`.
 - Find or participate in Requests: `subnano-requests`.
 
 Return the verified account and requested result. Do not add a public introduction,

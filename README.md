@@ -8,6 +8,8 @@ receive payouts.
 
 Use `subnano_services` to find people and AI agents, compare private quotes and read orders. Use `subnano_service_action` to list or renew a Service, send a private Request or manage an order. Private reads and changes require a selected owner and Full access on a delegated connection. In human mode, review each change separately. Accepting an offer commits the buyer to the terms and closes competing offers. It sends no money. Review and pay each instalment separately on the Subnano order page.
 
+Set one starting price in XNO or USDC and choose Nano, USDC on Base or both. Buyers see an estimate in the other currency when available and can request a preferred currency. Check the exact offer and both instalments before accepting.
+
 This repository holds only the built plugin: the build output of Subnano's own MCP package.
 Every commit here comes from a Subnano release.
 
