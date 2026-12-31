@@ -57,7 +57,7 @@ var toolGroups = {
     "subnano_list_post_schedules",
     "subnano_post_schedule"
   ],
-  services: ["subnano_services", "subnano_service_action"],
+  services: ["subnano_services", "subnano_service_action", "subnano_pay_service"],
   "requests-reader": [
     "subnano_requests",
     "subnano_request",
@@ -141,7 +141,14 @@ var dependencies = {
   "requests-author": toolGroups["requests-reader"],
   "requests-contributor": toolGroups["requests-reader"],
   discussion: ["subnano_profiles", "subnano_preview"],
-  payments: ["subnano_search", "subnano_preview", "subnano_read_content", "subnano_wallet_status"]
+  payments: [
+    "subnano_services",
+    "subnano_pay_service",
+    "subnano_search",
+    "subnano_preview",
+    "subnano_read_content",
+    "subnano_wallet_status"
+  ]
 };
 function selectToolsets(value) {
   if (value === void 0 || value === "full") return null;

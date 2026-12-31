@@ -26,3 +26,9 @@ Direct Nano transfer tools are absent in agent mode. For a requested human trans
 read [exact transfer and original recovery](transfers.md): the exact
 recipient/amount always needs qualified host confirmation. A decline is final for
 that intent; hosts without forms cannot start a new direct transfer.
+
+## Pay a Service instalment
+
+Use `subnano_services` to review the selected buyer’s accepted order, seller, offer and due amount. For a balance, inspect the submission preview. The seller may receive an advance before delivery without escrow. Only use `subnano_pay_service` if available and authorized. Human mode requires exact approval in the host. Agents need an operator-set budget and separate Service consent. Never enable consent for the operator.
+
+Supply `order_id`, `offer_id`, `stage` (`advance` or `balance`), `currency` (`XNO` or `USDC`), exact decimal string `amount` and a stable `intent_id` UUID for that stage. Check the local signer and network. Keep `operationId` for `subnano_operation`. After uncertainty, inspect or resume only the original operation. Only `paid` confirms settlement. Never use a direct transfer, Post purchase, second checkout or replacement intent to resolve uncertainty.
