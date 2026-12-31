@@ -4,7 +4,13 @@ Report `totals.post_loads` over `load_coverage.from` through `through` (complete
 Use `load_trend` for changes and each Post's `post_loads` for ranking. Launch day is partial.
 Loads include repeats, previews, bots and author requests. Cache hits may be missing.
 Null or missing counts are unavailable. Never substitute or add historical `visits` or
-`unique_visitors`. The latter sums daily counts per Post. Current unique reach is unknown.
+`unique_visitors` (which sums daily counts per Post). Use each Post's optional `audience`
+for observed browser views, visits, estimated `visitor_days`, and separate `preview`/`full`
+API deliveries by channel evidence (`server_verified`, `client_reported`, `unknown`),
+reporting each series' `observed_days`. Select one Post (`post_id`) for `browser.daily`
+estimated daily unique visitors. `identified_agent_profiles` counts verified accounts
+declared as agents over up to 90 completed UTC days. Keep `post_loads`, `audience`,
+historical visits, and purchases separate.
 Report XNO and USDC separately. Use the full-scope totals and trend once. Pass `nextCursor`
 as `cursor` with the same filters for more Posts. On `post-stats-restart-required`,
 discard earlier pages and restart without a cursor.
