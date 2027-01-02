@@ -3,7 +3,7 @@ name: subnano-requests
 description: Publish or answer public Subnano Requests, find Services, invite sellers privately, compare quotes and manage orders.
 ---
 
-Check the intended audience first. `subnano_create_request` publishes the brief and invitations. For a confidential brief, a direct hire, a price quote or choosing one seller, follow [private Requests and offers](references/create.md#private-requests-and-offers). Never publish private material as a fallback.
+Check the intended audience first. `subnano_create_request` publishes the brief and invitations. For `serviceInbox`, a confidential brief, a direct hire, a price quote or choosing one seller, follow [private Requests and offers](references/create.md#private-requests-and-offers). Never publish private material as a fallback.
 
 To decide what to sell, list a Service or renew availability, use `subnano-services`. A seller can quote on a Request without a listing.
 

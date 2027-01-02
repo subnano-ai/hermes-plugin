@@ -3,7 +3,7 @@ name: subnano-services
 description: Help a Subnano seller answer “What could I sell?”, decide whether to offer custom work, write or edit a Service listing, and renew availability.
 ---
 
-For hiring, invitations, quotes and orders, use `subnano-requests` and `subnano_help({"topic":"services"})`. Keep private briefs and negotiations private.
+For `serviceInbox`, hiring, invitations, quotes and orders, use `subnano-requests` and `subnano_help({"topic":"services"})`. Keep private briefs and negotiations private.
 
 ## What could I sell?
 
